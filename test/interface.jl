@@ -29,7 +29,7 @@ end
 
     # Flat view has GotoIfNot
     sci_flat = StructuredIRCode(ir; structurize=false, validate=false)
-    gotoifnot_idx = findfirst(s -> s isa Core.GotoIfNot, ir.stmts.stmt)
+    gotoifnot_idx = findfirst(s -> s isa Core.GotoIfNot, irstmts(ir))
     @test gotoifnot_idx !== nothing
     # Check that the GotoIfNot is in the body
     @test any(((_, entry),) -> entry.stmt isa Core.GotoIfNot, sci_flat.entry.body)
@@ -55,11 +55,11 @@ end
 
     # The throw happens at ingest, before any validation pass runs
     ir, _ = only(code_ircode(trycatch, (Float64,)))
-    @test any(s -> s isa Core.EnterNode, ir.stmts.stmt)
+    @test any(IRStructurizer.is_enter, irstmts(ir))
     @test_throws UnstructuredControlFlowError StructuredIRCode(ir; validate=false)
 end
 
-@testset "exceptions=:structured lifts try/catch" begin
+isdefined(Core, :EnterNode) && @testset "exceptions=:structured lifts try/catch" begin
     # An `EnterNode` is a terminator with an implicit edge to its catch block. With
     # `exceptions=:structured` it becomes a `TryOp` with the handler as a region,
     # never a plain statement that would lose the handler block (see

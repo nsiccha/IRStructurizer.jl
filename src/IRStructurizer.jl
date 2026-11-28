@@ -4,12 +4,13 @@ using Core: MethodInstance, CodeInfo, SSAValue, Argument, SlotNumber,
             GotoNode, GotoIfNot, ReturnNode, PhiNode, PiNode, QuoteNode, GlobalRef
 
 using Compiler: Compiler as CC, IRCode, CFG, BasicBlock, InstructionStream, StmtRange,
-                construct_domtree, DomTree, dominates,
-                CFGReachability,
+                DomTree, dominates,
                 widenconst,
                 WorldRange
 
 using Base: code_ircode
+
+include("compat.jl")
 
 # structured IR: data structures and pretty-printing
 include("ir/types.jl")

@@ -2,7 +2,9 @@
  Block mutation (SSA-allocating operations)
 =============================================================================#
 
-public root, parent, walk_uses!, IndexedUseRef, const_value
+@static if VERSION >= v"1.11.0-DEV.469"   # `public` is Julia 1.11 syntax
+    eval(Meta.parse("public root, parent, walk_uses!, IndexedUseRef, const_value"))
+end
 export insert_before!, insert_after!, eachblock, findblock,
        new_block_arg!,
        resolve_call, iscall, callee, callargs,

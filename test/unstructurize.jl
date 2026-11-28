@@ -98,7 +98,7 @@ end
     @test @roundtrip f_escape(3)
     sci, _ = only(code_structured(f_escape, Tuple{Int}))
     ir = Core.Compiler.IRCode(sci)
-    phis = [s for s in ir.stmts.stmt if s isa PhiNode]
+    phis = [s for s in irstmts(ir) if s isa PhiNode]
     @test any(p -> !all(k -> isassigned(p.values, k), eachindex(p.values)), phis)
     @test !any(p -> any(k -> isassigned(p.values, k) && p.values[k] isa Undef,
                         eachindex(p.values)), phis)

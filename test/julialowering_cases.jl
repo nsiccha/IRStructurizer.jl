@@ -29,7 +29,10 @@
    updating and chained assignments, juxtaposition, quoting).
 =============================================================================#
 
-using Base.ScopedValues
+# `ScopedValue` cases are in julialowering_exceptions.jl, which needs Julia 1.11.
+@static if isdefined(Base, :ScopedValues)
+    using Base.ScopedValues
+end
 
 #----------------------------------------------------------------------------- helpers
 
@@ -44,10 +47,12 @@ const JL_LOG = Any[]
 @noinline jl_f(x::Int) = x > 10 ? jl_throw(ErrorException("f: $x")) : x + 1
 @noinline jl_g(x::Int) = x < 0 ? jl_throw(DomainError(x)) : 2x
 jl_error(msg) = jl_throw(ErrorException(msg))
-const JL_SV = ScopedValue(1)
-const JL_SV2 = ScopedValue(10)
-@noinline jl_readsv() = JL_SV[]
-@noinline jl_readsv2() = JL_SV2[]
+@static if isdefined(Base, :ScopedValues)
+    const JL_SV = ScopedValue(1)
+    const JL_SV2 = ScopedValue(10)
+    @noinline jl_readsv() = JL_SV[]
+    @noinline jl_readsv2() = JL_SV2[]
+end
 global jl_counter::Int = 0
 jl_untyped = 0
 

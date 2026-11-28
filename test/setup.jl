@@ -1,4 +1,11 @@
 const CC = Core.Compiler
+
+# Julia 1.10 calls an `InstructionStream`'s statements `inst`, and has no
+# `IR_FLAGS_EFFECTS`: these are its effect bits.
+const IRSTMT = hasfield(CC.InstructionStream, :stmt) ? :stmt : :inst
+irstmts(ir) = getfield(ir.stmts, IRSTMT)
+const IR_EFFECTS = isdefined(CC, :IR_FLAGS_EFFECTS) ? CC.IR_FLAGS_EFFECTS :
+                   CC.IR_FLAG_EFFECT_FREE | CC.IR_FLAG_NOTHROW | CC.IR_FLAG_CONSISTENT
 using Core: Argument
 
 # Build an IRCode from explicit blocks. Each block is `(stmts, succs)`:
@@ -12,7 +19,7 @@ function build_ir(blocks::Vector, argtypes::Vector)
     # on 1.12+, whereas the bulk constructor is shared across supported versions.
     all_stmts = Vector{Any}(undef, nstmts)
     all_types = Vector{Any}(undef, nstmts)
-    all_flags = fill(CC.IR_FLAGS_EFFECTS, nstmts)
+    all_flags = fill(IR_EFFECTS, nstmts)
     info = CC.CallInfo[CC.NoCallInfo() for _ in 1:nstmts]
     line = fill(Int32(0), nstmts * (VERSION >= v"1.12-" ? 3 : 1))
     ranges = UnitRange{Int}[]

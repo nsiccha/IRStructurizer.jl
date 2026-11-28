@@ -614,14 +614,14 @@ end
     end
     ir, _ = only(code_ircode(cov_loop, (Int,)))
     cmp = findfirst(1:length(ir.stmts)) do i
-        stmt = ir.stmts[i][:stmt]
+        stmt = ir.stmts[i][IRSTMT]
         stmt isa Expr && stmt.head === :call || return false
         return callee_name(stmt.args[1]) === :sle_int
     end
     @test cmp !== nothing
     CC.insert_node!(ir, SSAValue(cmp), CC.NewInstruction(Expr(:code_coverage_effect), Nothing))
     ir = CC.compact!(ir)
-    @test any(s -> s isa Expr && s.head === :code_coverage_effect, ir.stmts.stmt)
+    @test any(s -> s isa Expr && s.head === :code_coverage_effect, irstmts(ir))
     sci = StructuredIRCode(ir)
     @test count_stmts(sci.entry, x -> x isa ForOp) == 1
     @test count_stmts(sci.entry, x -> x isa WhileOp) == 0
@@ -651,26 +651,36 @@ end
     push!(m, (1, Expr(:call, GlobalRef(Core, :getfield), Core.Argument(2), QuoteNode(:stop)), Int, CC.IR_FLAG_NULL))
     push!(m, (2, Expr(:call, GlobalRef(Base, :add_int), Core.SSAValue(1), 1), Int, CC.IR_FLAG_NULL))
     push!(m, (3, Expr(:invoke, nothing, GlobalRef(Base, :sum), Core.Argument(2)), Int, CC.IR_FLAG_NULL))
-    push!(m, (4, Expr(:invoke, nothing, GlobalRef(Base, :sum), Core.Argument(2)), Int, CC.IR_FLAG_TERMINATES))
+    # Julia 1.10 has no termination bit and no `noub` bit (see src/compat.jl).
+    termination_bit = IRStructurizer.IR_FLAG_TERMINATES != 0
+    if termination_bit
+        push!(m, (4, Expr(:invoke, nothing, GlobalRef(Base, :sum), Core.Argument(2)), Int, IRStructurizer.IR_FLAG_TERMINATES))
+    end
     @test IRStructurizer.terminates(get(m, 1, nothing)) == (VERSION < v"1.12-")
     @test IRStructurizer.terminates(get(m, 2, nothing)) == (VERSION < v"1.12-")
     @test !IRStructurizer.terminates(get(m, 3, nothing))
-    @test IRStructurizer.terminates(get(m, 4, nothing))
+    termination_bit && @test IRStructurizer.terminates(get(m, 4, nothing))
     # A statement with every required bit is hoistable regardless of what it calls.
-    full = IRStructurizer.IR_FLAGS_HOISTABLE | CC.IR_FLAG_TERMINATES
-    push!(m, (5, Expr(:invoke, nothing, GlobalRef(Base, :sum), Core.Argument(2)), Int, full))
+    # Without a termination bit only the builtin fallback can say it terminates.
+    full = IRStructurizer.IR_FLAGS_HOISTABLE | IRStructurizer.IR_FLAG_TERMINATES
+    callee = termination_bit ? Expr(:invoke, nothing, GlobalRef(Base, :sum), Core.Argument(2)) :
+             Expr(:call, GlobalRef(Core, :getfield), Core.Argument(2), QuoteNode(:stop))
+    push!(m, (5, callee, Int, full))
     args, blk = IRStructurizer.BlockArgument[], IRStructurizer.Block()
     @test IRStructurizer.hoistable_loop_def(get(m, 5, nothing), args, blk)
     @test !IRStructurizer.hoistable_loop_def(get(m, 3, nothing), args, blk)
     # Hoisting speculates the statement on inputs it was never reached with, so a
-    # statement that may be undefined behavior (`noub` unset) stays where it is even
-    # when it is removable, consistent and terminating.
-    push!(m, (6, Expr(:invoke, nothing, GlobalRef(Base, :sum), Core.Argument(2)), Int, full & ~CC.IR_FLAG_NOUB))
+    # statement that may be undefined behavior (`noub` unset; on Julia 1.10, one in
+    # an `@inbounds` region) stays where it is even when it is removable, consistent
+    # and terminating.
+    maybe_ub = IRStructurizer.IR_FLAG_NOUB != 0 ? full & ~IRStructurizer.IR_FLAG_NOUB :
+               full | CC.IR_FLAG_INBOUNDS
+    push!(m, (6, callee, Int, maybe_ub))
     @test !IRStructurizer.hoistable_loop_def(get(m, 6, nothing), args, blk)
     for f in (Core.Intrinsics.llvmcall, Core.Intrinsics.atomic_pointermodify)
         # These intrinsics can run arbitrary code, even with all other effects
         # promised by the caller. The fallback must not infer termination.
-        push!(m, (7, Expr(:call, f), Int, full & ~CC.IR_FLAG_TERMINATES))
+        push!(m, (7, Expr(:call, f), Int, full & ~IRStructurizer.IR_FLAG_TERMINATES))
         @test !IRStructurizer.terminates(get(m, 7, nothing))
         @test !IRStructurizer.hoistable_loop_def(get(m, 7, nothing), args, blk)
     end
@@ -1240,17 +1250,17 @@ end
     Core.Compiler.resize!(ir.stmts, nstmts + 1)
     inst = ir.stmts[nstmts + 1]
     @static if VERSION >= v"1.12-"
-        inst[:stmt] = Expr(:meta, :test, :dummy)
+        inst[IRSTMT] = Expr(:meta, :test, :dummy)
         inst[:type] = Nothing
         inst[:info] = Core.Compiler.NoCallInfo()
         inst[:line] = (Int32(0), Int32(0), Int32(0))
         inst[:flag] = Core.Compiler.IR_FLAGS_EFFECTS
     else
-        Core.Compiler.setindex!(inst, Expr(:meta, :test, :dummy), :stmt)
+        Core.Compiler.setindex!(inst, Expr(:meta, :test, :dummy), IRSTMT)
         Core.Compiler.setindex!(inst, Nothing, :type)
         Core.Compiler.setindex!(inst, Core.Compiler.NoCallInfo(), :info)
         Core.Compiler.setindex!(inst, Int32(0), :line)
-        Core.Compiler.setindex!(inst, Core.Compiler.IR_FLAGS_EFFECTS, :flag)
+        Core.Compiler.setindex!(inst, IR_EFFECTS, :flag)
     end
 
     # This should succeed — unreachable block is skipped
@@ -1563,9 +1573,9 @@ end
             stmts[idx][:info]=CC.NoCallInfo(); stmts[idx][:line]=(Int32(0),Int32(0),Int32(0));
             stmts[idx][:flag]=CC.IR_FLAGS_EFFECTS)
     else
-        _set!(idx, s, t) = (CC.setindex!(stmts[idx], s, :stmt); CC.setindex!(stmts[idx], t, :type);
+        _set!(idx, s, t) = (CC.setindex!(stmts[idx], s, IRSTMT); CC.setindex!(stmts[idx], t, :type);
             CC.setindex!(stmts[idx], CC.NoCallInfo(), :info); CC.setindex!(stmts[idx], Int32(0), :line);
-            CC.setindex!(stmts[idx], CC.IR_FLAGS_EFFECTS, :flag))
+            CC.setindex!(stmts[idx], IR_EFFECTS, :flag))
     end
 
     # Block 1: entry

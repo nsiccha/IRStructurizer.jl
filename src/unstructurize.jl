@@ -753,12 +753,13 @@ function build_dense_ircode(all_stmts, all_types, all_flags, line, bb_ranges;
             i < nb && _cfg_edge!(bb_blocks, i, i + 1)
         elseif last_s isa ReturnNode
             # no successors
-        elseif last_s isa Core.EnterNode
+        elseif is_enter(last_s)
             # As `compute_basic_blocks`: the catch block gets the exceptional edge
             # plus a virtual edge from outside the function (pred 0).
-            if last_s.catch_dest != 0
-                _cfg_edge!(bb_blocks, i, last_s.catch_dest)
-                push!(bb_blocks[last_s.catch_dest].preds, 0)
+            dest = enter_catch_dest(last_s)
+            if dest != 0
+                _cfg_edge!(bb_blocks, i, dest)
+                push!(bb_blocks[dest].preds, 0)
             end
             i < nb && _cfg_edge!(bb_blocks, i, i + 1)
         else
@@ -769,7 +770,7 @@ function build_dense_ircode(all_stmts, all_types, all_flags, line, bb_ranges;
 
     info = Vector{CC.CallInfo}(undef, n)
     fill!(info, CC.NoCallInfo())
-    stmts = InstructionStream(all_stmts, all_types, info, line, all_flags)
+    stmts = InstructionStream(all_stmts, all_types, info, line, ir_flag_vector(all_flags))
     meta = Expr[]
 
     @static if VERSION >= v"1.12-"

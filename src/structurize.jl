@@ -109,7 +109,7 @@ function remap_ssa(@nospecialize(stmt), f)
         return isdefined(stmt, :val) ? Core.UpsilonNode(f(stmt.val)) : stmt
     elseif stmt isa Core.PhiCNode
         return Core.PhiCNode(Any[f(v) for v in stmt.values])
-    elseif stmt isa Core.EnterNode
+    elseif is_enter(stmt) && !(stmt isa Expr)
         return isdefined(stmt, :scope) ? Core.EnterNode(stmt.catch_dest, f(stmt.scope)) : stmt
     elseif stmt isa SSAValue
         return f(stmt)

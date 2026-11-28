@@ -31,7 +31,8 @@ A live `EnterNode` throws `UnstructuredControlFlowError` unless `exceptions` is
 `:structured`. Then it becomes an `MEnter` terminator, each `Expr(:leave, ...)` is
 split into blocks of its own that pop one handler each (`split_leaves!`), and the
 `pop_exception`s are moved to where their catch's handler runs. See
-`structurize/exceptions.jl`.
+`structurize/exceptions.jl`. `:structured` needs Julia 1.11 or later: Julia 1.10's
+`:leave` pops handlers by count rather than naming their enters, and is refused.
 """
 function ingest(ir::IRCode; exceptions::Symbol=:error)
     exceptions in (:error, :structured) ||
@@ -54,10 +55,10 @@ function ingest(ir::IRCode; exceptions::Symbol=:error)
         term_stmt = nothing
         last_loc = _NOLOC
         for si in first(bb.stmts):last(bb.stmts)
-            stmt = ir.stmts.stmt[si]
+            stmt = ir_stmts(ir)[si]
             loc = _codeloc(ir, si)
             last_loc = loc
-            if stmt isa Core.EnterNode
+            if is_enter(stmt)
                 # A terminator: falls through into the protected region, with an
                 # implicit edge to the catch block (`_ingest_term`). Ingesting it
                 # as a plain statement would silently drop the handler block.
@@ -69,10 +70,10 @@ function ingest(ir::IRCode; exceptions::Symbol=:error)
                 # leaves a `nothing` argument. `split_leaves!` gives each pop a
                 # block of its own.
                 enters = Any[a for a in stmt.args
-                             if a isa SSAValue && ir.stmts.stmt[a.id] isa Core.EnterNode]
+                             if a isa SSAValue && is_enter(ir_stmts(ir)[a.id])]
                 isempty(enters) && continue
                 push!(mb.body, MStmt(si, Expr(:leave, enters...), ir.stmts.type[si], loc,
-                                     ir.stmts.flag[si]))
+                                     UInt32(ir.stmts.flag[si])))
             elseif stmt isa PhiNode
                 push!(mb.args, si)
                 types[si] = ir.stmts.type[si]
@@ -89,7 +90,7 @@ function ingest(ir::IRCode; exceptions::Symbol=:error)
                 mb.term_codeloc = loc
                 mb.term_id = si
             else
-                push!(mb.body, MStmt(si, stmt, ir.stmts.type[si], loc, ir.stmts.flag[si]))
+                push!(mb.body, MStmt(si, stmt, ir.stmts.type[si], loc, UInt32(ir.stmts.flag[si])))
                 if ir.stmts.type[si] === Union{} && !never_returns_exempt(stmt)
                     # The rest of the block is dead. Optimized IR usually has an
                     # `unreachable` here, but union splitting a call whose every
@@ -117,7 +118,7 @@ function ingest(ir::IRCode; exceptions::Symbol=:error)
 
     valid_worlds = @static VERSION >= v"1.12-" ? ir.valid_worlds : nothing
     m = MCFG(blocks, 1, types, codelocs,
-             length(ir.stmts.stmt) + 1,
+             length(ir_stmts(ir)) + 1,
              copy(ir.argtypes), copy(ir.sptypes), di, valid_worlds, false)
     # Only a live try is rejected or lifted: unoptimized IR can hold dead ones.
     prune_unreachable!(m)
@@ -125,6 +126,11 @@ function ingest(ir::IRCode; exceptions::Symbol=:error)
     if k !== nothing
         exceptions === :structured || throw(UnstructuredControlFlowError(
             "exception handling is not supported (EnterNode at statement $(m.blocks[k].term.id))"))
+        @static if !isdefined(Core, :EnterNode)
+            throw(UnstructuredControlFlowError(
+                "structured exception handling needs Julia 1.11 or later, where a `:leave` " *
+                "names the enters it pops (enter at statement $(m.blocks[k].term.id))"))
+        end
         m.has_eh = true
         hoist_pops_over_leaves!(m)
         split_leaves!(m)
@@ -187,12 +193,12 @@ function prune_unreachable!(m::MCFG)
 end
 
 function _ingest_term(term_stmt, i::Int, bb, nb::Int, term_id::Int=0)
-    if term_stmt isa Core.EnterNode
+    if is_enter(term_stmt)
         # The protected region is the fallthrough block; `catch_dest` is a block
         # index in `IRCode` (0: scope-only enter, no handler).
         isdefined(term_stmt, :scope) &&
-            return MEnter(term_id, MEdge(i + 1), term_stmt.catch_dest, term_stmt.scope)
-        return MEnter(term_id, MEdge(i + 1), term_stmt.catch_dest)
+            return MEnter(term_id, MEdge(i + 1), enter_catch_dest(term_stmt), term_stmt.scope)
+        return MEnter(term_id, MEdge(i + 1), enter_catch_dest(term_stmt))
     elseif term_stmt isa ReturnNode
         return isdefined(term_stmt, :val) ? MReturn(term_stmt.val, true) : MReturn()
     elseif term_stmt isa GotoNode

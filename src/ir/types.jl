@@ -115,11 +115,11 @@ function Base.push!(m::SSAMap, (idx, stmt, type)::Tuple{Int,Any,Any})
     push!(m, (idx, stmt, type, UInt32(0)))
 end
 
-function Base.push!(m::SSAMap, (idx, stmt, type, flag)::Tuple{Int,Any,Any,UInt32})
+function Base.push!(m::SSAMap, (idx, stmt, type, flag)::Tuple{Int,Any,Any,Integer})
     push!(m.ssa_idxes, idx)
     push!(m.stmts, stmt)
     push!(m.types, type)
-    push!(m.flags, flag)
+    push!(m.flags, UInt32(flag))   # an 8-bit `IRCode` flag on Julia 1.10
     m.pos_by_idx[idx] = length(m.ssa_idxes)
     return nothing
 end
@@ -753,7 +753,7 @@ function StructuredIRCode(ir::IRCode; structurize::Bool=true, validate::Bool=tru
     # then lift the resulting `MCFG` (block args + per-edge operands replace phi nodes).
     # `lift_mcfg` captures debug info from the `MBlock` codelocs and runs the
     # structurize walk.
-    if structurize && !isempty(ir.stmts.stmt)
+    if structurize && !isempty(ir_stmts(ir))
         return lift_mcfg(normalize_cf(ir; exceptions); validate, promote)
     end
 
@@ -766,7 +766,7 @@ function StructuredIRCode(ir::IRCode; structurize::Bool=true, validate::Bool=tru
     else
         valid_worlds = WorldRange(typemin(UInt), typemax(UInt))
     end
-    stmts = ir.stmts.stmt
+    stmts = ir_stmts(ir)
     types = ir.stmts.type
     flags = ir.stmts.flag      # per-statement IR_FLAG_* bitmask (effects, nothrow, etc.)
     n = length(stmts)
@@ -790,7 +790,7 @@ function StructuredIRCode(ir::IRCode; structurize::Bool=true, validate::Bool=tru
         if stmt isa ReturnNode
             entry.terminator = stmt
         else
-            push!(entry, i, stmt, types[i], flags[i])
+            push!(entry, i, stmt, types[i], UInt32(flags[i]))
         end
     end
     sci = StructuredIRCode(argtypes, sptypes, entry, n, 0,

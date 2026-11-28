@@ -82,7 +82,7 @@ end
     end
 
     ir = q1_ir()
-    domtree = Core.Compiler.construct_domtree(ir)
+    domtree = IRStructurizer.construct_domtree(ir.cfg)
     region = Set(1:length(ir.cfg.blocks))
     then_blocks, else_blocks, merge =
         IRStructurizer.find_branch_regions(ir.cfg, domtree, 1, 2, 3, region)  # E: true=BB2, false=BB3
@@ -129,9 +129,9 @@ end
 
     for m_first in (false, true)
         ir, m_bb = q2_ir(; m_first)
-        domtree = Core.Compiler.construct_domtree(ir)
+        domtree = IRStructurizer.construct_domtree(ir.cfg)
         region = Set(1:length(ir.cfg.blocks))
-        fdest = (ir.stmts.stmt[ir.cfg.blocks[1].stmts[end]]::GotoIfNot).dest
+        fdest = (irstmts(ir)[ir.cfg.blocks[1].stmts[end]]::GotoIfNot).dest
         _, _, merge = IRStructurizer.find_branch_regions(ir.cfg, domtree, 1, 2, fdest, region)
         @test merge == m_bb                # M chosen regardless of its index
 
@@ -220,8 +220,8 @@ end
     sci = StructuredIRCode(ir)
     ir2 = CC.IRCode(sci)
     CC.verify_ir(ir2)
-    @test !any(s -> s isa Undef, ir2.stmts.stmt)
-    @test any(s -> s isa PhiNode && isempty(s.edges), ir2.stmts.stmt)
+    @test !any(s -> s isa Undef, irstmts(ir2))
+    @test any(s -> s isa PhiNode && isempty(s.edges), irstmts(ir2))
     @test execute(sci, true, 0.5) === 0.5
     @test execute(sci, false, 0.5) === 1.0
 end
@@ -610,7 +610,9 @@ end
         return s
     end
     sci, _ = code_structured(gated_loop_acc, Tuple{Bool, Vector{Int}, Int}) |> only
-    @test count_stmts(sci.entry, s -> iscall_to(s, :memoryrefget)) >= 1  # body present, not dropped
+    # Julia 1.10 reads an array element with `arrayref`.
+    read_call = isdefined(Core, :memoryrefget) ? :memoryrefget : :arrayref
+    @test count_stmts(sci.entry, s -> iscall_to(s, read_call)) >= 1  # body present, not dropped
     for (c, v, n) in ((false, [1,2,3], 3), (true, [1,2,3], 3),
                       (false, [5,6,7,8], 4), (true, [1], 0))
         @test execute(sci, c, v, n) == gated_loop_acc(c, v, n)
@@ -773,7 +775,7 @@ end
 
 @testset "a loop variable undefined on entry" begin
     # Lowered loop-header phis leave an undefined init unassigned.
-    phis_ok(sci) = let phis = filter(s -> s isa PhiNode, Core.Compiler.IRCode(sci).stmts.stmt)
+    phis_ok(sci) = let phis = filter(s -> s isa PhiNode, irstmts(Core.Compiler.IRCode(sci)))
         any(p -> !all(k -> isassigned(p.values, k), eachindex(p.values)), phis) &&
             !any(p -> any(k -> isassigned(p.values, k) && p.values[k] isa Undef,
                           eachindex(p.values)), phis)
@@ -1540,6 +1542,13 @@ end
     end
     isundef(x) = x isa IRStructurizer.Undef
     latch_of(ir) = only(latch_edges(IRStructurizer.normalize_cf(ir)))
+    # Julia 1.10's IR has exits that feed no escape argument, and rightly so: it
+    # leaves `while true`'s `goto #k if not true` unfolded, an exit into an
+    # `unreachable` block, and it keeps the merge of a loop's normal exit with the
+    # path around the loop as phis of the exit block, which then take the exit's
+    # values as their own operands. Later versions fold the first and have no
+    # such merge.
+    fed(exits) = VERSION >= v"1.11-" ? exits : filter(e -> !all(isundef, e.escapes), exits)
 
     # Early returns read the iteration-start `z`/`out` (header phis), the normal
     # exit reads the updated ones. No escape argument is read after a back edge.
@@ -1561,10 +1570,11 @@ end
     exits = filter(e -> e.sr === 0, l.edges)
     @test length(back) == 1 && length(exits) == 3
     @test all(e -> all(isundef, e.escapes), back)
-    @test all(e -> any(!isundef, e.escapes), exits)
+    @test length(fed(exits)) == (VERSION >= v"1.11-" ? 3 : 2)
+    @test all(e -> any(!isundef, e.escapes), fed(exits))
     # Each exit feeds only the two values its own return reads: z/out, z/dz, and
     # the updated z/out on the normal exit.
-    @test all(e -> count(!isundef, e.escapes) == 2, exits)
+    @test all(e -> count(!isundef, e.escapes) == 2, fed(exits))
     sci, _ = code_structured(newton, Tuple{Float64, Float64}) |> only
     for (x, z) in ((2.0, 1.0), (2.0, 0.5), (1e-9, 1e10), (0.0, Inf), (3.0, 1e8))
         @test isequal(execute(sci, x, z), newton(x, z))
@@ -1621,8 +1631,9 @@ end
     end
     ir, _ = only(code_ircode(both_use, Tuple{Vector{Int}, Int}))
     exits = filter(e -> e.sr === 0, latch_of(ir).edges)
-    @test length(exits) == 2
-    @test all(e -> !isempty(e.escapes) && !any(isundef, e.escapes), exits)
+    @test length(exits) == (VERSION >= v"1.11-" ? 2 : 3)
+    @test length(fed(exits)) == 2
+    @test all(e -> !isempty(e.escapes) && !any(isundef, e.escapes), fed(exits))
     sci, _ = code_structured(both_use, Tuple{Vector{Int}, Int}) |> only
     for (v, n) in ((Int[1, 2, 3], 3), (Int[1, 0, 3], 3), (Int[0], 0), (Int[1, 2], 1))
         @test execute(sci, v, n) == both_use(v, n)
@@ -1648,7 +1659,7 @@ end
         return s
     end
     ir, _ = only(code_ircode(nested, Tuple{Vector{Int}, Int}))
-    keeps_all(l) = all(e -> e.sr !== 0 || !any(isundef, e.escapes), l.edges) &&
+    keeps_all(l) = all(e -> !any(isundef, e.escapes), fed(filter(e -> e.sr === 0, l.edges))) &&
                    count(e -> e.sr === 0 && !isempty(e.escapes), l.edges) >= 2
     @test any(keeps_all, latch_edges(IRStructurizer.normalize_cf(ir)))
     sci, _ = code_structured(nested, Tuple{Vector{Int}, Int}) |> only

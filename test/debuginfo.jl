@@ -66,8 +66,8 @@
         ir2 = Core.Compiler.IRCode(sci)
 
         # Count non-zero line entries in original and roundtripped IR
-        n_orig = length(ir.stmts.stmt)
-        n_new = length(ir2.stmts.stmt)
+        n_orig = length(IRStructurizer.ir_stmts(ir))
+        n_new = length(IRStructurizer.ir_stmts(ir2))
 
         @static if VERSION >= v"1.12-"
             orig_nonzero = count(i -> ir.stmts.line[3i-2] != 0, 1:n_orig)

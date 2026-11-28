@@ -458,7 +458,7 @@ elseif VERSION >= v"1.12-"
             CC.walk_binding_partition(binding, partition, world)
         return CC.abstract_eval_partition_load(nothing, leaf_binding, leaf_partition).rt
     end
-else
+elseif isdefined(CC, :abstract_eval_globalref_type)
     # 1.11 lacks the binding-partition API. Delegate to the existing
     # `abstract_eval_globalref_type`, which returns `Const(value)` for
     # const bindings, the binding's declared type otherwise: the same
@@ -468,6 +468,10 @@ else
     # mutable host globals leak into kernel IR as compile-time values.
     global_lattice_element(g::GlobalRef, ::UInt) =
         CC.abstract_eval_globalref_type(g)
+else
+    # Julia 1.10 reads a global's lattice element by module and name, with the
+    # same `Const`-or-declared-type result.
+    global_lattice_element(g::GlobalRef, ::UInt) = CC.abstract_eval_global(g.mod, g.name)
 end
 
 # Julia 1.14 replaces a resolved global access in optimized IR with the
@@ -507,10 +511,10 @@ function shared_ir_objects(@nospecialize(x))
             # shared by `deepcopy`, or (a module) refused by it regardless
         elseif !haskey(seen, y)
             seen[y] = nothing
-            if y isa Union{Core.GenericMemory, Core.SimpleVector}
+            if y isa Union{ElementStorage, Core.SimpleVector}
                 # An `Array` is reached through its fields, so its whole backing
                 # memory is visited, as `deepcopy` copies it. Bits hold no objects.
-                y isa Core.GenericMemory && isbitstype(eltype(y)) && continue
+                y isa ElementStorage && isbitstype(eltype(y)) && continue
                 for i in eachindex(y)
                     isassigned(y, i) && push!(worklist, y[i])
                 end

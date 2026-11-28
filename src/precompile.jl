@@ -16,8 +16,8 @@ using PrecompileTools
             return i
         end
 
-        # try/catch
-        code_structured(Tuple{Int}; exceptions=:structured) do x::Int
+        # try/catch (structured exceptions need Julia 1.11, see `ingest`)
+        isdefined(Core, :EnterNode) && code_structured(Tuple{Int}; exceptions=:structured) do x::Int
             try
                 x > 0 ? x : error("negative")
             catch

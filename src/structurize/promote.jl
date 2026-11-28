@@ -135,11 +135,11 @@ end
 # Hoisting may execute a statement on a path that previously skipped it. Require
 # no side effects, exceptions or undefined behavior, and a consistent result.
 # Termination is checked separately for compatibility with Julia 1.11.
-const IR_FLAGS_HOISTABLE = CC.IR_FLAGS_REMOVABLE | CC.IR_FLAG_CONSISTENT | CC.IR_FLAG_NOUB
+const IR_FLAGS_HOISTABLE = IR_FLAGS_REMOVABLE | CC.IR_FLAG_CONSISTENT | IR_FLAG_NOUB
 
 """Whether a statement is known to terminate, including when speculated."""
 function terminates(entry)
-    entry.flag & CC.IR_FLAG_TERMINATES != 0 && return true
+    entry.flag & IR_FLAG_TERMINATES != 0 && return true
     # Julia 1.11 never sets the termination bit. Recognize only builtins with
     # bounded execution; llvmcall and atomic_pointermodify can run user code.
     VERSION >= v"1.12-" && return false
@@ -159,6 +159,7 @@ end
 its block arguments and regions; transitive hoisting is not attempted."""
 function hoistable_loop_def(entry, args::Vector{BlockArgument}, regions::Block...)
     entry.flag & IR_FLAGS_HOISTABLE == IR_FLAGS_HOISTABLE || return false
+    no_undefined_behavior(entry.flag) || return false
     terminates(entry) || return false
     stmt = entry.stmt
     stmt isa Expr || return false
@@ -177,7 +178,7 @@ function droppable_loop_def(entry)
     # Coverage markers lack the flags required for removal, but deleting them
     # only affects coverage reporting.
     entry.stmt isa Expr && entry.stmt.head === :code_coverage_effect && return true
-    entry.flag & CC.IR_FLAGS_REMOVABLE == CC.IR_FLAGS_REMOVABLE || return false
+    entry.flag & IR_FLAGS_REMOVABLE == IR_FLAGS_REMOVABLE || return false
     return terminates(entry)
 end
 

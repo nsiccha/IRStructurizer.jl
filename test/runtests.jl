@@ -64,10 +64,35 @@ end
     include("multiplex.jl")
     include("ir.jl")
     include("unstructurize.jl")
-    include("tryop.jl")
+    # Structured try/catch (`exceptions=:structured`) needs Julia 1.11's `EnterNode`
+    # and `:leave` forms; Julia 1.10 refuses it with a message instead.
+    isdefined(Core, :EnterNode) && include("tryop.jl")
     include("julialowering_cases.jl")
-    include("exceptions.jl")
-    include("julialowering_exceptions.jl")
+    if isdefined(Core, :EnterNode)
+        include("exceptions.jl")
+        include("julialowering_exceptions.jl")
+    else
+        @testset "structured exceptions need Julia 1.11" begin
+            function caught(x)
+                try
+                    return sqrt(x)
+                catch
+                    return 0.0
+                end
+            end
+            ir = first(only(code_ircode(caught, (Float64,))))
+            err = try
+                StructuredIRCode(ir; exceptions=:structured)
+                nothing
+            catch e
+                e
+            end
+            @test err isa IRStructurizer.UnstructuredControlFlowError
+            @test occursin("Julia 1.11", sprint(showerror, err))
+            # The default refuses a live try on every version.
+            @test_throws IRStructurizer.UnstructuredControlFlowError StructuredIRCode(ir)
+        end
+    end
     include("debuginfo.jl")
     include("regression.jl")
 
