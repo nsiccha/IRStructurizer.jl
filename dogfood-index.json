@@ -1,0 +1,76 @@
+{
+  "schema": 1,
+  "line": {
+    "repo": "nsiccha/IRStructurizer.jl",
+    "ref": "dogfood",
+    "sha": "f1c911b6ca146e0f0397516164ec6c30c858247a"
+  },
+  "upstream": {
+    "repo": "maleadt/IRStructurizer.jl",
+    "ref": "main",
+    "sha": "d2bd2db683d9070669552f914aa8cd620932d47f"
+  },
+  "prepared_at": "2026-11-29T12:18:06Z",
+  "problems": [
+    {
+      "id": "julia-1.10",
+      "role": "fix",
+      "title": "IRStructurizer cannot be installed or loaded on Julia 1.10, the long-term support release",
+      "summary": "Every registered version requires Julia 1.11, and the source uses compiler interfaces that Julia 1.10 does not have, so neither IRStructurizer nor a package that depends on it runs on the long-term support release. The fix gathers the 1.10 differences in one compatibility file. Lifting try/catch into structured operations (exceptions=:structured) still needs Julia 1.11 and is refused on 1.10 with a message.",
+      "repairs": [],
+      "upstream_refs": [],
+      "draft": {
+        "title": "Support Julia 1.10 (LTS)",
+        "body": "IRStructurizer cannot be used on Julia 1.10, the long-term support release. Every registered version, v0.8.0 included, declares `julia = \"1.11\"`, so the resolver has nothing to install there:\n\n```\njulia> Pkg.add(\"IRStructurizer\")   # Julia 1.10.12\nERROR: Unsatisfiable requirements detected for package IRStructurizer [93e32bba]:\n IRStructurizer [93e32bba] log:\n ├─possible versions are: 0.1.0-0.8.0 or uninstalled\n ├─restricted to versions * by an explicit requirement, leaving only versions: 0.1.0-0.8.0\n └─restricted by julia compatibility requirements to versions: uninstalled — no versions left\n```\n\nThe bound is accurate: the source relies on compiler interfaces that changed in 1.11, and with the bound lifted v0.8.0 stops loading on 1.10 at its first compiler import (`UndefVarError: CFGReachability not defined`). The consequence reaches further than this package, though. Anything that depends on IRStructurizer has to drop the LTS as well, and that is how this came up.\n\nWould you accept Julia 1.10 support? A branch implements it as one commit on top of v0.8.0:\n\n- branch: https://github.com/nsiccha/IRStructurizer.jl/tree/dogfood\n- commit: https://github.com/nsiccha/IRStructurizer.jl/commit/f1c911b6ca146e0f0397516164ec6c30c858247a (22 files, +438 −77)\n\nIf it is welcome, it can become a pull request, whole or split into smaller ones.\n\n### What differs on Julia 1.10\n\nThe version differences are gathered in one new file, `src/compat.jl` (62 lines). The rest of the source goes through its helpers, and Julia 1.11 and later take the same paths as before.\n\n- An `InstructionStream` keeps its statements in the field `inst`, not `stmt`.\n- A try's enter is `Expr(:enter, catch_dest)`, not a `Core.EnterNode`.\n- Statement flags are `UInt8`, and `IR_FLAG_NOUB`, `IR_FLAG_TERMINATES` and `IR_FLAGS_REMOVABLE` do not exist. Structured IR keeps its 32-bit flags: they are widened at ingest and narrowed again when an `InstructionStream` is built.\n- `construct_domtree` takes the CFG's blocks, not the CFG.\n- `CFGReachability` does not exist. `src/compat/tarjan.jl` (225 lines) carries the part of Julia's own `ssair/tarjan.jl` that defines it, under Julia's MIT license and attributed in the file. It is included only on 1.10.\n- An `Array` holds its elements itself; there is no `Memory`.\n- A global's lattice element comes from `abstract_eval_global`.\n- `public` does not parse, so that declaration is evaluated only from 1.11 on.\n\n### What still needs Julia 1.11\n\n`exceptions=:structured`. On 1.10 a `:leave` pops handlers by count (`Expr(:leave, 1)`) instead of naming the enters it pops, so lifting a try into a `TryOp` is not attempted there. The option throws an `UnstructuredControlFlowError` whose message says it needs Julia 1.11. The default, which refuses a live `try`, is the same on every version. The precompile workload skips its structured `try` case on 1.10.\n\n### Behavior specific to 1.10\n\n- Hoisting out of loops is more conservative. Without a flag for the absence of undefined behavior, a statement inside an `@inbounds` region counts as possibly undefined behavior and stays where it is.\n- 1.10's IR has loop exits that feed no escape argument: an unfolded `while true` exit into an `unreachable` block, and a loop exit whose target block merges values in its own phis. A few assertions in the test set \"loop escape arguments are fed only where they can be read\" therefore count exits differently on 1.10. The round trips in that test set are unchanged.\n\n### Tests\n\n`test/runtests.jl` on the branch, with bounds checks forced, on Linux x86-64:\n\n- Julia 1.10.12: 2,236 of 2,236 passed. The three structured-exception files (`tryop.jl`, `exceptions.jl`, `julialowering_exceptions.jl`) are not included; a test set checks the refusal instead.\n- Julia 1.12.7: 3,842 of 3,842 passed.\n- Julia 1.13.4: 3,842 of 3,842 passed.\n\nThe branch also adds 1.10 to the CI matrix. What it would cost to keep is the compatibility file, the copied reachability code and that CI job.",
+        "prepared_at": "2026-11-29T12:18:06Z"
+      },
+      "fix": {
+        "branch": "dogfood",
+        "commits": [
+          {
+            "sha": "f1c911b6ca146e0f0397516164ec6c30c858247a",
+            "title": "Support Julia 1.10",
+            "original": [
+              "f1c911b6ca146e0f0397516164ec6c30c858247a"
+            ]
+          }
+        ],
+        "why_together": "One commit lowers the Julia requirement, adds the compatibility layer the source then calls, and adapts the tests and CI to it. None of these parts works without the others."
+      },
+      "depends_on": [],
+      "requires": [],
+      "validation": [
+        {
+          "base": "d2bd2db683d9070669552f914aa8cd620932d47f",
+          "julia": "1.10.12",
+          "bounds": "forced",
+          "tests": [
+            "test/runtests.jl"
+          ],
+          "result": "passed",
+          "detail": "2,236 of 2,236 tests passed on the dogfood commit with the official Julia 1.10.12 build. The three structured-exception test files are not included on 1.10; a test set checks that exceptions=:structured is refused with a message naming Julia 1.11 and that a live try is still refused by default. Before the fix no registered version can be added on Julia 1.10.12: the resolver reports that julia compatibility leaves no versions."
+        },
+        {
+          "base": "d2bd2db683d9070669552f914aa8cd620932d47f",
+          "julia": "1.12.7",
+          "bounds": "forced",
+          "tests": [
+            "test/runtests.jl"
+          ],
+          "result": "passed",
+          "detail": "3,842 of 3,842 tests passed on the dogfood commit, including the structured-exception files."
+        },
+        {
+          "base": "d2bd2db683d9070669552f914aa8cd620932d47f",
+          "julia": "1.13.4",
+          "bounds": "forced",
+          "tests": [
+            "test/runtests.jl"
+          ],
+          "result": "passed",
+          "detail": "3,842 of 3,842 tests passed on the dogfood commit with the current stable Julia release, including the structured-exception files."
+        }
+      ]
+    }
+  ]
+}
