@@ -3,14 +3,14 @@
   "line": {
     "repo": "nsiccha/IRStructurizer.jl",
     "ref": "dogfood",
-    "sha": "f1c911b6ca146e0f0397516164ec6c30c858247a"
+    "sha": "e3f1351b351e44d7dfe677e8b2b3a8f05dff152e"
   },
   "upstream": {
     "repo": "maleadt/IRStructurizer.jl",
     "ref": "main",
-    "sha": "d2bd2db683d9070669552f914aa8cd620932d47f"
+    "sha": "57e156d4a812c14786e75f6c5b636ad6bdebdc1c"
   },
-  "prepared_at": "2026-11-29T12:18:06Z",
+  "prepared_at": "2026-12-02T14:49:21Z",
   "problems": [
     {
       "id": "julia-1.10",
@@ -69,6 +69,26 @@
           ],
           "result": "passed",
           "detail": "3,842 of 3,842 tests passed on the dogfood commit with the current stable Julia release, including the structured-exception files."
+        },
+        {
+          "base": "57e156d4a812c14786e75f6c5b636ad6bdebdc1c",
+          "julia": "1.10.12",
+          "bounds": "forced",
+          "tests": [
+            "test/runtests.jl"
+          ],
+          "result": "passed",
+          "detail": "The merged line e3f1351b351e44d7dfe677e8b2b3a8f05dff152e passed all 2,236 tests on Linux x86-64 with Julia 1.10.12. This retains the Julia 1.10 support repair while incorporating upstream 57e156d4. Structured exceptions remain explicitly unsupported on 1.10 and their refusal checks pass."
+        },
+        {
+          "base": "57e156d4a812c14786e75f6c5b636ad6bdebdc1c",
+          "julia": "1.13.4",
+          "bounds": "forced",
+          "tests": [
+            "test/runtests.jl"
+          ],
+          "result": "passed",
+          "detail": "The merged line e3f1351b351e44d7dfe677e8b2b3a8f05dff152e passed all 3,842 tests on Linux x86-64, including structured exceptions, with PrecompileTools 1.4.0. Together with the Julia 1.10.12 result, this checks the maintained compatibility repair against upstream 57e156d4."
         }
       ]
     }
